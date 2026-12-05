@@ -31,6 +31,13 @@ data class ArchiveItem(
     val playable: List<ArchiveFile>,
 )
 
+/** Which part of archive.org to search. */
+enum class SearchScope(val label: String) {
+    All("All videos"),
+    Open("Public domain / CC"),
+    FeatureFilms("Feature Films"),
+}
+
 object ArchiveApi {
     /**
      * archive.org formats that are MP4 with H.264 video — safe for Media3 ExoPlayer on a Fire TV.
@@ -41,15 +48,16 @@ object ArchiveApi {
     private val PLAYABLE_EXT = setOf("mp4", "m4v")
     const val PAGE_SIZE = 40
 
-    fun search(query: String, featureFilmsOnly: Boolean, page: Int): List<ArchiveResult> {
+    fun search(query: String, scope: SearchScope, page: Int): List<ArchiveResult> {
         val words = query.replace(Regex("""[+\-!(){}\[\]^"~*?:\\/&|]"""), " ")
             .trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
         val q = buildString {
             append("mediatype:movies")
-            if (featureFilmsOnly) {
-                append(" AND collection:feature_films")
-            } else {
-                append(" AND (collection:feature_films OR licenseurl:*publicdomain* OR licenseurl:*creativecommons*)")
+            when (scope) {
+                SearchScope.All -> Unit
+                SearchScope.Open ->
+                    append(" AND (collection:feature_films OR licenseurl:*publicdomain* OR licenseurl:*creativecommons*)")
+                SearchScope.FeatureFilms -> append(" AND collection:feature_films")
             }
             append(" AND format:(\"h.264\" OR \"h.264 HD\" OR \"h.264 IA\" OR \"MPEG4\" OR \"512Kb MPEG4\")")
             if (words.isNotEmpty()) append(" AND title:(${words.joinToString(" AND ")})")

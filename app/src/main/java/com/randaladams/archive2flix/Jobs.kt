@@ -21,7 +21,9 @@ class Settings(context: Context) {
     var smbPass: String get() = p.getString("smbPass", "") ?: ""; set(v) = p.edit().putString("smbPass", v).apply()
     var smbDomain: String get() = s("smbDomain"); set(v) = put("smbDomain", v)
     var tmdbKey: String get() = s("tmdbKey"); set(v) = put("tmdbKey", v)
-    var featureFilmsOnly: Boolean get() = b("featureFilmsOnly", true); set(v) = putB("featureFilmsOnly", v)
+    var searchScope: SearchScope
+        get() = runCatching { SearchScope.valueOf(s("searchScope", SearchScope.All.name)) }.getOrDefault(SearchScope.All)
+        set(v) = put("searchScope", v.name)
     var wifiOnlyDownloads: Boolean get() = b("wifiOnlyDownloads", true); set(v) = putB("wifiOnlyDownloads", v)
     var deleteLocalAfterCopy: Boolean get() = b("deleteLocalAfterCopy", true); set(v) = putB("deleteLocalAfterCopy", v)
 

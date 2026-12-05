@@ -51,7 +51,7 @@ The movie is copied as `….mp4.part` and renamed when it's complete, so your Fi
 - Downloads use Wi-Fi only by default (you can change this in Settings).
 - Copies wait for Wi-Fi, then check whether the Pi answers. If you're away from home, the app retries automatically (after 10 min, then 20, 40… up to every 5 hours). Tap **Copy now** in Downloads to try right away.
 - The phone copy is deleted after a successful copy (can be turned off).
-- The search defaults to archive.org's **Feature Films** collection. Turn the chip off to search all movies marked public domain or Creative Commons.
+- Search covers **All videos** on archive.org by default. Chips narrow it to **Public domain / CC** or the **Feature Films** collection. Results are always limited to items with an MP4/H.264 file your Firestick app can play. Not everything on archive.org is public domain; check an item's license on its page if that matters to you.
 
 ## Building
 

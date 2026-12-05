@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -108,7 +110,7 @@ private class SearchState {
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var endReached by mutableStateOf(false)
-    var featureOnly by mutableStateOf(true)
+    var scope by mutableStateOf(SearchScope.All)
 }
 
 @Composable
@@ -117,7 +119,7 @@ private fun App() {
     val settings = remember { Settings(ctx) }
     var tab by rememberSaveable { mutableStateOf(Tab.Search) }
     var selected by remember { mutableStateOf<ArchiveResult?>(null) }
-    val search = remember { SearchState().apply { featureOnly = settings.featureFilmsOnly } }
+    val search = remember { SearchState().apply { scope = settings.searchScope } }
 
     AskForNotifications()
 
@@ -190,7 +192,7 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
         val page = if (reset) 1 else st.page + 1
         scope.launch {
             try {
-                val r = withContext(Dispatchers.IO) { ArchiveApi.search(st.query, st.featureOnly, page) }
+                val r = withContext(Dispatchers.IO) { ArchiveApi.search(st.query, st.scope, page) }
                 if (reset) st.results.clear()
                 val seen = st.results.map { it.id }.toHashSet()
                 st.results.addAll(r.filter { seen.add(it.id) })
@@ -219,16 +221,23 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
             )
             IconButton(onClick = { load(true) }) { Icon(Icons.Filled.Search, contentDescription = "Search") }
         }
-        Row(Modifier.padding(vertical = 4.dp)) {
-            FilterChip(
-                selected = st.featureOnly,
-                onClick = {
-                    st.featureOnly = !st.featureOnly
-                    settings.featureFilmsOnly = st.featureOnly
-                    load(true)
-                },
-                label = { Text(if (st.featureOnly) "Feature Films collection" else "All public-domain / CC movies") },
-            )
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SearchScope.entries.forEach { sc ->
+                FilterChip(
+                    selected = st.scope == sc,
+                    onClick = {
+                        if (st.scope != sc) {
+                            st.scope = sc
+                            settings.searchScope = sc
+                            load(true)
+                        }
+                    },
+                    label = { Text(sc.label) },
+                )
+            }
         }
         st.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(4.dp)) }
         if (st.query.isBlank() && st.results.isNotEmpty()) {
@@ -332,7 +341,7 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp).imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            Text(r.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(r.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val itm = item
@@ -379,20 +388,61 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
         }
 
         SectionTitle("Name, artwork & details")
-        OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Text(
+            "Edit the title or year if TMDB found the wrong movie, then tap Search TMDB.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        // Wraps onto several lines so the whole title is visible and easy to edit.
         OutlinedTextField(
-            yearText, { v -> yearText = v.filter { c -> c.isDigit() }.take(4) },
-            label = { Text("Year") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            value = title,
+            onValueChange = { v -> title = v.replace("\n", " ") },
+            label = { Text("Title") },
+            singleLine = false,
+            minLines = 2,
+            maxLines = 5,
+            textStyle = MaterialTheme.typography.titleMedium,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { tmdbSearch() }),
+            trailingIcon = {
+                if (title.isNotEmpty()) {
+                    IconButton(onClick = { title = "" }) { Icon(Icons.Filled.Clear, contentDescription = "Clear title") }
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
         )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                yearText, { v -> yearText = v.filter { c -> c.isDigit() }.take(4) },
+                label = { Text("Year") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { tmdbSearch() }),
+                trailingIcon = {
+                    if (yearText.isNotEmpty()) {
+                        IconButton(onClick = { yearText = "" }) { Icon(Icons.Filled.Clear, contentDescription = "Clear year") }
+                    }
+                },
+                modifier = Modifier.width(130.dp),
+            )
+            if (tmdbKey.isNotBlank()) {
+                Button(onClick = { tmdbSearch() }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Search, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Search TMDB")
+                }
+            }
+        }
+        TextButton(onClick = { title = cleanTitle(itm.title); yearText = itm.year?.toString() ?: "" }) {
+            Text("Reset to archive.org title")
+        }
         if (tmdbKey.isBlank()) {
             Text(
                 "Add a free TMDB key in Settings to get real posters, fan art and full movie details.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 6.dp),
             )
-        } else {
-            OutlinedButton(onClick = { tmdbSearch() }, modifier = Modifier.padding(vertical = 6.dp)) { Text("Search TMDB again") }
         }
         tmdbMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
