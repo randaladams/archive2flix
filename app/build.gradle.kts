@@ -76,6 +76,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.core:core-ktx:1.19.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
+    implementation("androidx.media3:media3-ui:1.11.1")
 
     implementation("com.squareup.okhttp3:okhttp:5.4.0")
     implementation("com.hierynomus:smbj:0.15.0")

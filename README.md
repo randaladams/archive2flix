@@ -48,6 +48,8 @@ The movie is copied as `….mp4.part` and renamed when it's complete, so your Fi
 
 ## How it behaves
 
+- On a movie's page, **Preview** streams that file straight from archive.org so you can check it before downloading. It uses Media3 ExoPlayer, like your Firestick app, and shows the video/audio codecs and resolution. Turn the phone sideways for full screen.
+
 - Downloads use Wi-Fi only by default (you can change this in Settings).
 - Copies wait for Wi-Fi, then check whether the Pi answers. If you're away from home, the app retries automatically (after 10 min, then 20, 40… up to every 5 hours). Tap **Copy now** in Downloads to try right away.
 - The phone copy is deleted after a successful copy (can be turned off).

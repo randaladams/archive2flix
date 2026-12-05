@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -303,6 +304,7 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
     var tmdbMsg by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     val already = remember(r.id) { JobStore.all(ctx).any { it.archiveId == r.id } }
+    var previewing by remember { mutableStateOf<ArchiveFile?>(null) }
 
     fun tmdbSearch() {
         if (tmdbKey.isBlank() || title.isBlank()) return
@@ -332,6 +334,12 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
         } catch (e: Exception) {
             error = "Couldn't load details: ${e.message ?: e}"
         }
+    }
+
+    previewing?.let { f ->
+        BackHandler { previewing = null }
+        PreviewScreen(r.title, ArchiveApi.downloadUrl(r.id, f.name)) { previewing = null }
+        return
     }
 
     val finalTitle = match?.title ?: title.trim()
@@ -373,6 +381,7 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
         }
 
         SectionTitle("Video file")
+        Text("Tap Preview to stream it first and make sure it's the right movie.", style = MaterialTheme.typography.bodySmall)
         if (itm.playable.isEmpty()) {
             Text("This item has no MP4/H.264 file, so your Firestick app might not play it.", color = MaterialTheme.colorScheme.error)
         } else {
@@ -382,7 +391,11 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = chosen == f, onClick = { chosen = f })
-                    Text("${f.format} · ${f.sizeLabel}")
+                    Text("${f.format} · ${f.sizeLabel}", modifier = Modifier.weight(1f))
+                    TextButton(onClick = { chosen = f; previewing = f }) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Text("Preview")
+                    }
                 }
             }
         }
