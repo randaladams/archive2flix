@@ -94,6 +94,25 @@ fun parseRuntimeMinutes(raw: String): Int? {
     return null
 }
 
+/** archive.org "length" is seconds ("5823.45") or "01:36:03". */
+fun parseLengthSeconds(raw: String): Double? {
+    val t = raw.trim()
+    if (t.isEmpty()) return null
+    if (':' in t) {
+        val p = t.split(':').map { it.toDoubleOrNull() ?: return null }
+        return p.fold(0.0) { acc, v -> acc * 60 + v }
+    }
+    return t.toDoubleOrNull()
+}
+
+fun formatDuration(seconds: Double): String {
+    val s = seconds.toLong()
+    val h = s / 3600
+    val m = (s % 3600) / 60
+    val sec = s % 60
+    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec) else String.format(Locale.US, "%d:%02d", m, sec)
+}
+
 fun formatBytes(bytes: Long): String {
     if (bytes <= 0) return "?"
     val units = arrayOf("B", "KB", "MB", "GB", "TB")

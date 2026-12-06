@@ -1,6 +1,10 @@
 package com.randaladams.archive2flix
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.text.format.DateUtils
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -241,6 +245,10 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
             }
         }
         st.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(4.dp)) }
+        val ctx = LocalContext.current
+        TextButton(onClick = { openInBrowser(ctx, ArchiveApi.searchPageUrl(st.query, st.scope)) }) {
+            Text(if (st.query.isBlank()) "Browse movies on archive.org ↗" else "Open this search on archive.org ↗")
+        }
         if (st.query.isBlank() && st.results.isNotEmpty()) {
             Text("Most popular", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(4.dp))
         }
@@ -358,6 +366,10 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
             return@Column
         }
 
+        TextButton(onClick = { openInBrowser(ctx, itm.detailsUrl) }) {
+            Text("Open on archive.org ↗")
+        }
+
         Row(Modifier.padding(vertical = 8.dp)) {
             AsyncImage(
                 model = match?.posterThumb ?: r.thumbUrl,
@@ -385,17 +397,26 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
         if (itm.playable.isEmpty()) {
             Text("This item has no MP4/H.264 file, so your Firestick app might not play it.", color = MaterialTheme.colorScheme.error)
         } else {
-            itm.playable.forEach { f ->
-                Row(
-                    Modifier.fillMaxWidth().selectable(selected = chosen == f, onClick = { chosen = f }),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = chosen == f, onClick = { chosen = f })
-                    Text("${f.format} · ${f.sizeLabel}", modifier = Modifier.weight(1f))
-                    TextButton(onClick = { chosen = f; previewing = f }) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                        Text("Preview")
-                    }
+            val multi = itm.groups.size > 1
+            if (multi) {
+                Text(
+                    "This item holds ${itm.groups.size} different videos (parts or episodes). Pick one, and give it " +
+                        "its own title below (e.g. add \"Part 2\") so downloads don't overwrite each other.",
+                    color = MaterialTheme.colorScheme.tertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            itm.groups.forEachIndexed { gi, g ->
+                if (multi) {
+                    Text(
+                        "${gi + 1}. ${g.label}" + (g.lengthSec?.let { " · ${formatDuration(it)}" } ?: ""),
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+                g.files.forEach { f ->
+                    FileRow(f, selected = chosen == f, onSelect = { chosen = f }, onPreview = { chosen = f; previewing = f })
                 }
             }
         }
@@ -492,6 +513,7 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
                 if (match != null) "\n$baseName-fanart.jpg" else "",
             style = MaterialTheme.typography.bodySmall,
         )
+        NasSpaceLabel(settings, needBytes = chosen?.size ?: 0L, modifier = Modifier.padding(top = 6.dp))
         if (already) Text("You've already queued this one.", color = MaterialTheme.colorScheme.tertiary)
 
         Button(
@@ -515,6 +537,81 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
             },
         ) { Text(if (busy) "Preparing…" else "Download & send to NAS") }
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun FileRow(f: ArchiveFile, selected: Boolean, onSelect: () -> Unit, onPreview: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectable(selected = selected, onClick = onSelect).padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onSelect)
+        Column(Modifier.weight(1f)) {
+            Text(listOfNotNull(f.format, f.resolutionLabel).joinToString(" · "), fontWeight = FontWeight.Medium)
+            Text(
+                listOfNotNull(
+                    f.sizeLabel,
+                    f.durationLabel,
+                    f.bitrateLabel,
+                    if (f.isOriginal) "uploader's original" else "archive.org copy",
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                f.name.substringAfterLast('/'),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        TextButton(onClick = onPreview) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = null)
+            Text("Preview")
+        }
+    }
+}
+
+/** "NAS: 1.2 TB free of 3.6 TB" — or the last known value when you're away from home. */
+@Composable
+private fun NasSpaceLabel(
+    settings: Settings,
+    modifier: Modifier = Modifier,
+    needBytes: Long = 0L,
+    refreshKey: Any? = Unit,
+) {
+    if (!settings.nasConfigured) return
+    var state by remember { mutableStateOf<NasSpace?>(null) }
+    LaunchedEffect(refreshKey) { state = withContext(Dispatchers.IO) { Nas.checkSpace(settings) } }
+
+    val (text, free) = when (val s = state) {
+        null -> "Checking NAS free space…" to null
+        NasSpace.NotSetUp -> "NAS not set up" to null
+        is NasSpace.Ok -> "NAS: ${formatBytes(s.free)} free of ${formatBytes(s.total)}" to s.free
+        is NasSpace.Away ->
+            if (s.lastFree != null) {
+                val ago = DateUtils.getRelativeTimeSpanString(s.lastCheckedAt).toString().lowercase()
+                "NAS not reachable. ${formatBytes(s.lastFree)} free when last checked ($ago)" to s.lastFree
+            } else {
+                "NAS not reachable right now" to null
+            }
+        is NasSpace.Failed -> "NAS: ${s.message}" to null
+    }
+    Column(modifier) {
+        Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+        if (free != null && needBytes > 0 && free < needBytes) {
+            Text("Not enough free space on the NAS for this file.", color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun openInBrowser(ctx: android.content.Context, url: String) {
+    try {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(ctx, "No web browser found", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -582,6 +679,9 @@ private fun DownloadsScreen(settings: Settings) {
         }
         if (!settings.nasConfigured) {
             Text("Set up your NAS in Settings so finished movies can be copied.", color = MaterialTheme.colorScheme.error)
+        } else {
+            val copiedCount = jobs.count { JobStore.isCopied(ctx, it.jobId) }
+            NasSpaceLabel(settings, refreshKey = copiedCount to refresh)
         }
         if (jobs.isEmpty()) {
             Text("Nothing here yet. Find a movie in Search.", modifier = Modifier.padding(top = 24.dp))

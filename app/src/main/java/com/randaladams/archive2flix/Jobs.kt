@@ -27,6 +27,10 @@ class Settings(context: Context) {
     var wifiOnlyDownloads: Boolean get() = b("wifiOnlyDownloads", true); set(v) = putB("wifiOnlyDownloads", v)
     var deleteLocalAfterCopy: Boolean get() = b("deleteLocalAfterCopy", true); set(v) = putB("deleteLocalAfterCopy", v)
 
+    var lastNasFree: Long get() = p.getLong("lastNasFree", -1); set(v) = p.edit().putLong("lastNasFree", v).apply()
+    var lastNasTotal: Long get() = p.getLong("lastNasTotal", -1); set(v) = p.edit().putLong("lastNasTotal", v).apply()
+    var lastNasCheckedAt: Long get() = p.getLong("lastNasCheckedAt", 0); set(v) = p.edit().putLong("lastNasCheckedAt", v).apply()
+
     val nasConfigured get() = smbHost.isNotBlank() && smbShare.isNotBlank()
 }
 

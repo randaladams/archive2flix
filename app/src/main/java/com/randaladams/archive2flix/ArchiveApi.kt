@@ -14,10 +14,45 @@ data class ArchiveResult(
     val thumbUrl get() = "https://archive.org/services/img/$id"
 }
 
-data class ArchiveFile(val name: String, val format: String, val size: Long) {
+data class ArchiveFile(
+    val name: String,
+    val format: String,
+    val size: Long,
+    val width: Int = 0,
+    val height: Int = 0,
+    val lengthSec: Double? = null,
+    val isOriginal: Boolean = false,
+    /** The uploaded video this file was made from (itself, if it's the upload). */
+    val sourceName: String = name,
+) {
     val sizeLabel get() = formatBytes(size)
     val extension get() = name.substringAfterLast('.', "mp4").lowercase()
+
+    val resolutionLabel: String?
+        get() = if (height <= 0) null else {
+            val tag = when {
+                height >= 2000 -> "4K"
+                height >= 1000 -> "1080p"
+                height >= 700 -> "720p"
+                height >= 560 -> "576p"
+                height >= 460 -> "480p"
+                else -> "${height}p"
+            }
+            if (width > 0) "$width×$height ($tag)" else tag
+        }
+
+    val durationLabel: String? get() = lengthSec?.takeIf { it > 0 }?.let { formatDuration(it) }
+
+    val bitrateLabel: String?
+        get() = lengthSec?.takeIf { it > 0 && size > 0 }?.let {
+            val mbps = size * 8 / it / 1_000_000
+            if (mbps >= 1) String.format(java.util.Locale.US, "%.1f Mbps", mbps)
+            else String.format(java.util.Locale.US, "%.0f kbps", mbps * 1000)
+        }
 }
+
+/** One distinct video in an item, with every playable version of it. */
+data class VideoGroup(val label: String, val lengthSec: Double?, val files: List<ArchiveFile>)
 
 data class ArchiveItem(
     val id: String,
@@ -29,7 +64,11 @@ data class ArchiveItem(
     val creators: List<String>,
     /** Files your Media3/ExoPlayer app can play, best first. */
     val playable: List<ArchiveFile>,
-)
+    /** The same files grouped by the video they came from (an item can hold several parts/episodes). */
+    val groups: List<VideoGroup>,
+) {
+    val detailsUrl get() = "https://archive.org/details/$id"
+}
 
 /** Which part of archive.org to search. */
 enum class SearchScope(val label: String) {
@@ -94,13 +133,41 @@ object ArchiveApi {
         val m = root.optJSONObject("metadata") ?: throw IOException("archive.org has no details for $id")
         val files = root.optJSONArray("files") ?: JSONArray()
 
-        val playable = (0 until files.length()).map { files.getJSONObject(it) }.mapNotNull { f ->
+        val all = (0 until files.length()).map { files.getJSONObject(it) }
+        val byName = all.associateBy { it.optString("name") }
+        val playable = all.mapNotNull { f ->
             val name = f.optString("name")
             val fmt = f.optString("format")
             val ext = name.substringAfterLast('.', "").lowercase()
             if (ext !in PLAYABLE_EXT || fmt !in FORMAT_RANK) null
-            else ArchiveFile(name, fmt, f.optString("size").toLongOrNull() ?: 0L)
+            else {
+                val isOriginal = f.optString("source") != "derivative"
+                val source = if (isOriginal) name else f.optString("original").ifBlank { name }
+                ArchiveFile(
+                    name = name,
+                    format = fmt,
+                    size = f.optString("size").toLongOrNull() ?: 0L,
+                    width = f.optString("width").toIntOrNull() ?: 0,
+                    height = f.optString("height").toIntOrNull() ?: 0,
+                    lengthSec = parseLengthSeconds(f.optString("length"))
+                        ?: parseLengthSeconds(byName[source]?.optString("length").orEmpty()),
+                    isOriginal = isOriginal,
+                    sourceName = source,
+                )
+            }
         }.sortedWith(compareBy<ArchiveFile> { FORMAT_RANK.indexOf(it.format) }.thenByDescending { it.size })
+
+        // Keep groups in archive.org's own file order (usually part 1, part 2…).
+        val order = all.map { it.optString("name") }
+        val groups = playable.groupBy { it.sourceName }
+            .map { (source, versions) ->
+                val src = byName[source]
+                val label = src?.optString("title")?.takeIf { it.isNotBlank() }
+                    ?: versions.firstNotNullOfOrNull { v -> byName[v.name]?.optString("title")?.takeIf { it.isNotBlank() } }
+                    ?: source.substringAfterLast('/').substringBeforeLast('.')
+                VideoGroup(label, versions.firstNotNullOfOrNull { it.lengthSec }, versions)
+            }
+            .sortedBy { g -> order.indexOf(g.files.first().sourceName).let { if (it < 0) Int.MAX_VALUE else it } }
 
         val title = m.firstString("title").ifBlank { id }
         val junkSubjects = Regex("film|movie|public domain|video", RegexOption.IGNORE_CASE)
@@ -113,7 +180,17 @@ object ArchiveApi {
             subjects = m.stringList("subject").filterNot { junkSubjects.containsMatchIn(it) }.take(4),
             creators = m.stringList("director").ifEmpty { m.stringList("creator") }.take(3),
             playable = playable,
+            groups = groups,
         )
+    }
+
+    /** The same search on the archive.org website. */
+    fun searchPageUrl(query: String, scope: SearchScope): String {
+        val b = "https://archive.org/search".toHttpUrl().newBuilder()
+            .addQueryParameter("query", query.trim())
+            .addQueryParameter("and[]", "mediatype:\"movies\"")
+        if (scope == SearchScope.FeatureFilms) b.addQueryParameter("and[]", "collection:\"feature_films\"")
+        return b.build().toString()
     }
 
     fun downloadUrl(id: String, fileName: String): String =

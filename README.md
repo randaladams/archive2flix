@@ -48,6 +48,10 @@ The movie is copied as `….mp4.part` and renamed when it's complete, so your Fi
 
 ## How it behaves
 
+- **Open on archive.org ↗** opens the item's page (or your current search) in your phone's browser.
+- When an item holds several different videos (parts or episodes), the movie page lists them separately, with each version's resolution, length, size, bitrate and file name.
+- The Downloads tab and each movie page show how much free space the NAS has. Away from home, they show the last value seen.
+
 - On a movie's page, **Preview** streams that file straight from archive.org so you can check it before downloading. It uses Media3 ExoPlayer, like your Firestick app, and shows the video/audio codecs and resolution. Turn the phone sideways for full screen.
 
 - Downloads use Wi-Fi only by default (you can change this in Settings).

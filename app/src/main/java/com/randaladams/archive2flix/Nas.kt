@@ -23,6 +23,14 @@ import java.net.Socket
 import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 
+/** Result of checking free space on the share. */
+sealed class NasSpace {
+    data class Ok(val free: Long, val total: Long) : NasSpace()
+    data class Away(val lastFree: Long?, val lastTotal: Long?, val lastCheckedAt: Long) : NasSpace()
+    data class Failed(val message: String) : NasSpace()
+    data object NotSetUp : NasSpace()
+}
+
 /** A connection to the SMB share on the Pi. */
 class Nas private constructor(
     private val client: SMBClient,
@@ -61,6 +69,19 @@ class Nas private constructor(
             }
         }
 
+        /** Free/total space of the share. Remembers the last answer for when you're away from home. */
+        fun checkSpace(s: Settings): NasSpace {
+            if (!s.nasConfigured) return NasSpace.NotSetUp
+            if (!reachable(s.smbHost)) {
+                return NasSpace.Away(s.lastNasFree.takeIf { it >= 0 }, s.lastNasTotal.takeIf { it >= 0 }, s.lastNasCheckedAt)
+            }
+            return try {
+                open(s).use { nas -> nas.recordSpace(s) }
+            } catch (e: Exception) {
+                NasSpace.Failed(friendlyError(e, s))
+            }
+        }
+
         /** Human-readable result for the Settings "Test connection" button. */
         fun test(s: Settings): String {
             if (!s.nasConfigured) return "Enter the NAS address and share name first."
@@ -72,7 +93,8 @@ class Nas private constructor(
                     if (folder.isNotEmpty()) nas.mkdirs(folder)
                     nas.writeTiny(probe)
                     nas.delete(probe)
-                    "Connected ✓ — can write to \\\\${s.smbHost}\\${s.smbShare}" +
+                    val sp = nas.recordSpace(s)
+                    "${formatBytes(sp.free)} free of ${formatBytes(sp.total)}\nConnected ✓ — can write to \\\\${s.smbHost}\\${s.smbShare}" +
                         (if (folder.isNotEmpty()) "\\$folder" else "")
                 }
             } catch (e: Exception) {
@@ -96,6 +118,17 @@ class Nas private constructor(
             NtStatus.STATUS_BAD_NETWORK_NAME,
             NtStatus.STATUS_ACCESS_DENIED,
         )
+    }
+
+    /** Reads free/total space for the share's disk and remembers it. */
+    fun recordSpace(s: Settings): NasSpace.Ok {
+        val info = share.shareInformation
+        val free = info.callerFreeSpace
+        val total = info.totalSpace
+        s.lastNasFree = free
+        s.lastNasTotal = total
+        s.lastNasCheckedAt = System.currentTimeMillis()
+        return NasSpace.Ok(free, total)
     }
 
     fun join(vararg parts: String): String =
