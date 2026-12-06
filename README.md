@@ -48,6 +48,7 @@ The movie is copied as `….mp4.part` and renamed when it's complete, so your Fi
 
 ## How it behaves
 
+- Search results are sorted by **Most viewed** by default (also: Best match, Newest uploads). Going back from a movie returns you to the same spot in the list.
 - **Open on archive.org ↗** opens the item's page (or your current search) in your phone's browser.
 - When an item holds several different videos (parts or episodes), the movie page lists them separately, with each version's resolution, length, size, bitrate and file name.
 - The Downloads tab and each movie page show how much free space the NAS has. Away from home, they show the last value seen.

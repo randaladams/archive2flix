@@ -77,6 +77,13 @@ enum class SearchScope(val label: String) {
     FeatureFilms("Feature Films"),
 }
 
+/** How archive.org orders results. Sorting happens on archive.org, so it covers every page. */
+enum class SearchSort(val label: String, val apiSort: String?, val siteSort: String?) {
+    Views("Most viewed", "downloads desc", "-downloads"),
+    Relevance("Best match", null, null),
+    Newest("Newest uploads", "publicdate desc", "-publicdate"),
+}
+
 object ArchiveApi {
     /**
      * archive.org formats that are MP4 with H.264 video — safe for Media3 ExoPlayer on a Fire TV.
@@ -87,7 +94,7 @@ object ArchiveApi {
     private val PLAYABLE_EXT = setOf("mp4", "m4v")
     const val PAGE_SIZE = 40
 
-    fun search(query: String, scope: SearchScope, page: Int): List<ArchiveResult> {
+    fun search(query: String, scope: SearchScope, sort: SearchSort, page: Int): List<ArchiveResult> {
         val words = query.replace(Regex("""[+\-!(){}\[\]^"~*?:\\/&|]"""), " ")
             .trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
         val q = buildString {
@@ -106,7 +113,9 @@ object ArchiveApi {
             .apply {
                 listOf("identifier", "title", "year", "date", "description", "downloads")
                     .forEach { addQueryParameter("fl[]", it) }
-                if (words.isEmpty()) addQueryParameter("sort[]", "downloads desc")
+                // "Best match" has nothing to rank by without search words, so fall back to views.
+                val order = sort.apiSort ?: if (words.isEmpty()) "downloads desc" else null
+                if (order != null) addQueryParameter("sort[]", order)
             }
             .addQueryParameter("rows", PAGE_SIZE.toString())
             .addQueryParameter("page", page.toString())
@@ -185,11 +194,12 @@ object ArchiveApi {
     }
 
     /** The same search on the archive.org website. */
-    fun searchPageUrl(query: String, scope: SearchScope): String {
+    fun searchPageUrl(query: String, scope: SearchScope, sort: SearchSort): String {
         val b = "https://archive.org/search".toHttpUrl().newBuilder()
             .addQueryParameter("query", query.trim())
             .addQueryParameter("and[]", "mediatype:\"movies\"")
         if (scope == SearchScope.FeatureFilms) b.addQueryParameter("and[]", "collection:\"feature_films\"")
+        sort.siteSort?.let { b.addQueryParameter("sort", it) }
         return b.build().toString()
     }
 

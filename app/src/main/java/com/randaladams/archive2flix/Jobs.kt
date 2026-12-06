@@ -31,6 +31,10 @@ class Settings(context: Context) {
     var lastNasTotal: Long get() = p.getLong("lastNasTotal", -1); set(v) = p.edit().putLong("lastNasTotal", v).apply()
     var lastNasCheckedAt: Long get() = p.getLong("lastNasCheckedAt", 0); set(v) = p.edit().putLong("lastNasCheckedAt", v).apply()
 
+    var searchSort: SearchSort
+        get() = runCatching { SearchSort.valueOf(s("searchSort", SearchSort.Views.name)) }.getOrDefault(SearchSort.Views)
+        set(v) = put("searchSort", v.name)
+
     val nasConfigured get() = smbHost.isNotBlank() && smbShare.isNotBlank()
 }
 

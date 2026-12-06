@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -116,6 +117,9 @@ private class SearchState {
     var error by mutableStateOf<String?>(null)
     var endReached by mutableStateOf(false)
     var scope by mutableStateOf(SearchScope.All)
+    var sort by mutableStateOf(SearchSort.Views)
+    /** Kept here (not inside the screen) so the list stays where you left it after opening a movie. */
+    val listState = LazyListState()
 }
 
 @Composable
@@ -124,7 +128,7 @@ private fun App() {
     val settings = remember { Settings(ctx) }
     var tab by rememberSaveable { mutableStateOf(Tab.Search) }
     var selected by remember { mutableStateOf<ArchiveResult?>(null) }
-    val search = remember { SearchState().apply { scope = settings.searchScope } }
+    val search = remember { SearchState().apply { scope = settings.searchScope; sort = settings.searchSort } }
 
     AskForNotifications()
 
@@ -197,8 +201,11 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
         val page = if (reset) 1 else st.page + 1
         scope.launch {
             try {
-                val r = withContext(Dispatchers.IO) { ArchiveApi.search(st.query, st.scope, page) }
-                if (reset) st.results.clear()
+                val r = withContext(Dispatchers.IO) { ArchiveApi.search(st.query, st.scope, st.sort, page) }
+                if (reset) {
+                    st.results.clear()
+                    st.listState.scrollToItem(0)
+                }
                 val seen = st.results.map { it.id }.toHashSet()
                 st.results.addAll(r.filter { seen.add(it.id) })
                 st.page = page
@@ -244,16 +251,32 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
                 )
             }
         }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Sort:", style = MaterialTheme.typography.labelLarge)
+            SearchSort.entries.forEach { so ->
+                FilterChip(
+                    selected = st.sort == so,
+                    onClick = {
+                        if (st.sort != so) {
+                            st.sort = so
+                            settings.searchSort = so
+                            load(true)
+                        }
+                    },
+                    label = { Text(so.label) },
+                )
+            }
+        }
         st.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(4.dp)) }
         val ctx = LocalContext.current
-        TextButton(onClick = { openInBrowser(ctx, ArchiveApi.searchPageUrl(st.query, st.scope)) }) {
+        TextButton(onClick = { openInBrowser(ctx, ArchiveApi.searchPageUrl(st.query, st.scope, st.sort)) }) {
             Text(if (st.query.isBlank()) "Browse movies on archive.org ↗" else "Open this search on archive.org ↗")
         }
-        if (st.query.isBlank() && st.results.isNotEmpty()) {
-            Text("Most popular", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(4.dp))
-        }
-
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = st.listState) {
             items(st.results, key = { it.id }) { r -> ResultRow(r) { onOpen(r) } }
             item {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
