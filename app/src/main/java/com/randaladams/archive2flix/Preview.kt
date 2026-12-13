@@ -1,6 +1,10 @@
 package com.randaladams.archive2flix
 
+import android.view.View
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +56,8 @@ fun PreviewScreen(title: String, url: String, onClose: () -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var info by remember { mutableStateOf("Connecting to archive.org…") }
     var error by remember { mutableStateOf<String?>(null) }
+    // The title bar follows the player's own controls: shown at first and on tap, hidden a few seconds into playback.
+    var overlayVisible by remember { mutableStateOf(true) }
 
     val player = remember {
         val http = DefaultHttpDataSource.Factory()
@@ -104,22 +110,37 @@ fun PreviewScreen(title: String, url: String, onClose: () -> Unit) {
                     this.player = player
                     keepScreenOn = true
                     setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+                    controllerShowTimeoutMs = 3000
+                    controllerHideOnTouch = true
+                    setControllerVisibilityListener(
+                        PlayerView.ControllerVisibilityListener { visibility ->
+                            overlayVisible = visibility == View.VISIBLE
+                        }
+                    )
                 }
             },
             modifier = Modifier.fillMaxSize(),
         )
 
-        Column(Modifier.fillMaxWidth().align(Alignment.TopStart).background(Color.Black.copy(alpha = 0.55f))) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close preview", tint = Color.White) }
-                Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            Text(info, color = Color.White, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
-            error?.let {
-                Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodyMedium,
+        // An error stays on screen; otherwise the bar fades out with the controls.
+        AnimatedVisibility(
+            visible = overlayVisible || error != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopStart),
+        ) {
+            Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.55f))) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close preview", tint = Color.White) }
+                    Text(title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                Text(info, color = Color.White, style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+                error?.let {
+                    Text(it, color = Color(0xFFFF8A80), style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+                }
             }
         }
     }

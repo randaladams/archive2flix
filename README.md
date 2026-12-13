@@ -53,7 +53,7 @@ The movie is copied as `….mp4.part` and renamed when it's complete, so your Fi
 - When an item holds several different videos (parts or episodes), the movie page lists them separately, with each version's resolution, length, size, bitrate and file name.
 - The Downloads tab and each movie page show how much free space the NAS has. Away from home, they show the last value seen.
 
-- On a movie's page, **Preview** streams that file straight from archive.org so you can check it before downloading. It uses Media3 ExoPlayer, like your Firestick app, and shows the video/audio codecs and resolution. Turn the phone sideways for full screen.
+- On a movie's page, **Preview** streams that file straight from archive.org so you can check it before downloading. It uses Media3 ExoPlayer, like your Firestick app, and shows the video/audio codecs and resolution. Turn the phone sideways for full screen. The title bar and controls hide after about 3 seconds of playback; tap the video to bring them back.
 
 - Downloads use Wi-Fi only by default (you can change this in Settings).
 - Copies wait for Wi-Fi, then check whether the Pi answers. If you're away from home, the app retries automatically (after 10 min, then 20, 40… up to every 5 hours). Tap **Copy now** in Downloads to try right away.
