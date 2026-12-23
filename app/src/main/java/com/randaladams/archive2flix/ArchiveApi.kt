@@ -66,6 +66,8 @@ data class ArchiveItem(
     val playable: List<ArchiveFile>,
     /** The same files grouped by the video they came from (an item can hold several parts/episodes). */
     val groups: List<VideoGroup>,
+    /** "movies", "collection", "texts"… */
+    val mediatype: String = "",
 ) {
     val detailsUrl get() = "https://archive.org/details/$id"
 }
@@ -108,13 +110,22 @@ object ArchiveApi {
             append(" AND format:(\"h.264\" OR \"h.264 HD\" OR \"h.264 IA\" OR \"MPEG4\" OR \"512Kb MPEG4\")")
             if (words.isNotEmpty()) append(" AND title:(${words.joinToString(" AND ")})")
         }
+        // "Best match" has nothing to rank by without search words, so fall back to views.
+        return runQuery(q, sort.apiSort ?: if (words.isEmpty()) "downloads desc" else null, page)
+    }
+
+    /**
+     * Runs a query exactly as given — used for links from the archive.org website, so results
+     * match what Chrome showed. [apiSort] is e.g. "downloads desc", or null for best match.
+     */
+    fun searchRaw(query: String, apiSort: String?, page: Int): List<ArchiveResult> = runQuery(query, apiSort, page)
+
+    private fun runQuery(q: String, order: String?, page: Int): List<ArchiveResult> {
         val url = "https://archive.org/advancedsearch.php".toHttpUrl().newBuilder()
             .addQueryParameter("q", q)
             .apply {
                 listOf("identifier", "title", "year", "date", "description", "downloads")
                     .forEach { addQueryParameter("fl[]", it) }
-                // "Best match" has nothing to rank by without search words, so fall back to views.
-                val order = sort.apiSort ?: if (words.isEmpty()) "downloads desc" else null
                 if (order != null) addQueryParameter("sort[]", order)
             }
             .addQueryParameter("rows", PAGE_SIZE.toString())
@@ -190,6 +201,7 @@ object ArchiveApi {
             creators = m.stringList("director").ifEmpty { m.stringList("creator") }.take(3),
             playable = playable,
             groups = groups,
+            mediatype = m.firstString("mediatype").lowercase(),
         )
     }
 

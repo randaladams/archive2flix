@@ -20,11 +20,31 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Shows archive2flix in Android's Share menu (e.g. Chrome → Share) -->
+            <intent-filter android:label="archive2flix">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+
+            <!-- Lets archive.org links open in the app (when enabled under the app's "Open by default") -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="archive.org" />
+                <data android:host="www.archive.org" />
+                <data android:pathPrefix="/details/" />
+                <data android:pathPrefix="/search" />
             </intent-filter>
         </activity>
 

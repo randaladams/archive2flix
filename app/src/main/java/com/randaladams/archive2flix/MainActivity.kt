@@ -2,6 +2,7 @@ package com.randaladams.archive2flix
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateUtils
@@ -98,11 +99,30 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                App()
+                App(incoming.value) { incoming.value = null }
             }
         }
+    }
+
+    /** Text or a link shared from another app (Chrome's Share menu) or opened with this app. */
+    private val incoming = mutableStateOf<String?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        val text = when (intent?.action) {
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            Intent.ACTION_VIEW -> intent.dataString
+            else -> null
+        }
+        if (!text.isNullOrBlank()) incoming.value = text
     }
 }
 
@@ -120,15 +140,54 @@ private class SearchState {
     var sort by mutableStateOf(SearchSort.Views)
     /** Kept here (not inside the screen) so the list stays where you left it after opening a movie. */
     val listState = LazyListState()
+    /** Set when results come from an archive.org search link instead of the search box. */
+    var link by mutableStateOf<LinkTarget.Search?>(null)
+    /** Asks the Search screen to run a fresh search (used when a link arrives). */
+    var loadRequested by mutableStateOf(false)
 }
 
 @Composable
-private fun App() {
+private fun App(incoming: String?, onIncomingHandled: () -> Unit) {
     val ctx = LocalContext.current
     val settings = remember { Settings(ctx) }
     var tab by rememberSaveable { mutableStateOf(Tab.Search) }
     var selected by remember { mutableStateOf<ArchiveResult?>(null) }
     val search = remember { SearchState().apply { scope = settings.searchScope; sort = settings.searchSort } }
+
+    fun runLinkSearch(t: LinkTarget.Search) {
+        selected = null
+        tab = Tab.Search
+        search.link = t
+        search.query = t.label
+        search.loadRequested = true
+    }
+
+    /** Handles a shared, pasted or opened link. Plain text (no link) becomes a normal search. */
+    fun openLink(text: String) {
+        when (val t = ArchiveLinks.parse(text)) {
+            is LinkTarget.Item -> {
+                tab = Tab.Search
+                selected = ArchiveResult(id = t.id, title = t.id, year = null, description = "", downloads = 0)
+            }
+            is LinkTarget.Search -> runLinkSearch(t)
+            is LinkTarget.NotArchive ->
+                Toast.makeText(ctx, "That link isn't an archive.org page.", Toast.LENGTH_LONG).show()
+            null -> {
+                selected = null
+                tab = Tab.Search
+                search.link = null
+                search.query = text.trim().take(200)
+                search.loadRequested = true
+            }
+        }
+    }
+
+    LaunchedEffect(incoming) {
+        if (incoming != null) {
+            openLink(incoming)
+            onIncomingHandled()
+        }
+    }
 
     AskForNotifications()
 
@@ -164,10 +223,10 @@ private fun App() {
                 DetailScreen(sel, settings, onBack = { selected = null }, onQueued = {
                     selected = null
                     tab = Tab.Downloads
-                })
+                }, onBrowse = { runLinkSearch(it) })
             } else {
                 when (tab) {
-                    Tab.Search -> SearchScreen(search, settings) { selected = it }
+                    Tab.Search -> SearchScreen(search, settings, onLink = { openLink(it) }) { selected = it }
                     Tab.Downloads -> DownloadsScreen(settings)
                     Tab.Settings -> SettingsScreen(settings)
                 }
@@ -191,8 +250,14 @@ private fun AskForNotifications() {
 // ---------------------------------------------------------------- Search
 
 @Composable
-private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveResult) -> Unit) {
+private fun SearchScreen(
+    st: SearchState,
+    settings: Settings,
+    onLink: (String) -> Unit,
+    onOpen: (ArchiveResult) -> Unit,
+) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
 
     fun load(reset: Boolean) {
         if (st.loading) return
@@ -201,7 +266,11 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
         val page = if (reset) 1 else st.page + 1
         scope.launch {
             try {
-                val r = withContext(Dispatchers.IO) { ArchiveApi.search(st.query, st.scope, st.sort, page) }
+                val link = st.link
+                val r = withContext(Dispatchers.IO) {
+                    if (link != null) ArchiveApi.searchRaw(link.query, link.apiSort, page)
+                    else ArchiveApi.search(st.query, st.scope, st.sort, page)
+                }
                 if (reset) {
                     st.results.clear()
                     st.listState.scrollToItem(0)
@@ -218,7 +287,35 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
         }
     }
 
-    LaunchedEffect(Unit) { if (st.results.isEmpty() && st.page == 0) load(true) }
+    LaunchedEffect(Unit) { if (st.results.isEmpty() && st.page == 0 && !st.loadRequested) load(true) }
+    LaunchedEffect(st.loadRequested) {
+        if (st.loadRequested) {
+            st.loadRequested = false
+            st.loading = false
+            load(true)
+        }
+    }
+
+    /** Search box submit: a pasted link is opened, anything else is a normal search. */
+    fun submit() {
+        val text = st.query.trim()
+        if (ArchiveLinks.containsUrl(text)) {
+            onLink(text)
+        } else {
+            st.link = null
+            load(true)
+        }
+    }
+
+    fun pasteLink() {
+        val cm = ctx.getSystemService(ClipboardManager::class.java)
+        val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+        if (text.isNullOrBlank()) {
+            Toast.makeText(ctx, "Copy an archive.org link first, then tap Paste link.", Toast.LENGTH_LONG).show()
+        } else {
+            onLink(text)
+        }
+    }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
@@ -226,12 +323,36 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
                 value = st.query,
                 onValueChange = { st.query = it },
                 singleLine = true,
-                placeholder = { Text("Search archive.org movies") },
+                placeholder = { Text("Search, or paste an archive.org link") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { load(true) }),
+                keyboardActions = KeyboardActions(onSearch = { submit() }),
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { load(true) }) { Icon(Icons.Filled.Search, contentDescription = "Search") }
+            IconButton(onClick = { submit() }) { Icon(Icons.Filled.Search, contentDescription = "Search") }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { pasteLink() }) { Text("Paste link") }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Or share any archive.org page from Chrome to archive2flix.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        st.link?.let { link ->
+            Card(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Text("Results from your archive.org link", style = MaterialTheme.typography.labelLarge)
+                        Text(link.query, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(onClick = {
+                        st.link = null
+                        st.query = ""
+                        load(true)
+                    }) { Text("Clear") }
+                }
+            }
         }
         Row(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
@@ -241,9 +362,10 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
                 FilterChip(
                     selected = st.scope == sc,
                     onClick = {
-                        if (st.scope != sc) {
+                        if (st.scope != sc || st.link != null) {
                             st.scope = sc
                             settings.searchScope = sc
+                            if (st.link != null) { st.link = null; st.query = "" }
                             load(true)
                         }
                     },
@@ -264,6 +386,7 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
                         if (st.sort != so) {
                             st.sort = so
                             settings.searchSort = so
+                            st.link = st.link?.copy(apiSort = so.apiSort)
                             load(true)
                         }
                     },
@@ -272,8 +395,7 @@ private fun SearchScreen(st: SearchState, settings: Settings, onOpen: (ArchiveRe
             }
         }
         st.error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(4.dp)) }
-        val ctx = LocalContext.current
-        TextButton(onClick = { openInBrowser(ctx, ArchiveApi.searchPageUrl(st.query, st.scope, st.sort)) }) {
+        TextButton(onClick = { openInBrowser(ctx, st.link?.url ?: ArchiveApi.searchPageUrl(st.query, st.scope, st.sort)) }) {
             Text(if (st.query.isBlank()) "Browse movies on archive.org ↗" else "Open this search on archive.org ↗")
         }
         LazyColumn(Modifier.fillMaxSize(), state = st.listState) {
@@ -320,7 +442,13 @@ private fun ResultRow(r: ArchiveResult, onClick: () -> Unit) {
 // ---------------------------------------------------------------- Detail
 
 @Composable
-private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Unit, onQueued: () -> Unit) {
+private fun DetailScreen(
+    r: ArchiveResult,
+    settings: Settings,
+    onBack: () -> Unit,
+    onQueued: () -> Unit,
+    onBrowse: (LinkTarget.Search) -> Unit,
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val tmdbKey = settings.tmdbKey
@@ -369,7 +497,7 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
 
     previewing?.let { f ->
         BackHandler { previewing = null }
-        PreviewScreen(r.title, ArchiveApi.downloadUrl(r.id, f.name)) { previewing = null }
+        PreviewScreen(item?.title ?: r.title, ArchiveApi.downloadUrl(r.id, f.name)) { previewing = null }
         return
     }
 
@@ -380,7 +508,7 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp).imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            Text(r.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text(item?.title ?: r.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         val itm = item
@@ -391,6 +519,23 @@ private fun DetailScreen(r: ArchiveResult, settings: Settings, onBack: () -> Uni
 
         TextButton(onClick = { openInBrowser(ctx, itm.detailsUrl) }) {
             Text("Open on archive.org ↗")
+        }
+
+        // A collection page (e.g. a channel or series) holds other items rather than videos.
+        if (itm.mediatype == "collection") {
+            Text("This is a collection, not a single video.", style = MaterialTheme.typography.bodyMedium)
+            Button(
+                onClick = {
+                    onBrowse(LinkTarget.Search(
+                        query = "collection:\"${itm.id}\" AND mediatype:movies",
+                        apiSort = settings.searchSort.apiSort ?: "downloads desc",
+                        label = itm.title,
+                        url = itm.detailsUrl,
+                    ))
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            ) { Text("Show the videos in this collection") }
+            return@Column
         }
 
         Row(Modifier.padding(vertical = 8.dp)) {
