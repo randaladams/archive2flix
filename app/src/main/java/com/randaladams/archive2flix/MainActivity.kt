@@ -324,6 +324,18 @@ private fun SearchScreen(
                 onValueChange = { st.query = it },
                 singleLine = true,
                 placeholder = { Text("Search, or paste an archive.org link") },
+                trailingIcon = {
+                    if (st.query.isNotEmpty() || st.link != null) {
+                        IconButton(onClick = {
+                            st.query = ""
+                            // Leaving a link search goes back to the normal list.
+                            if (st.link != null) {
+                                st.link = null
+                                load(true)
+                            }
+                        }) { Icon(Icons.Filled.Clear, contentDescription = "Clear search") }
+                    }
+                },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { submit() }),
                 modifier = Modifier.weight(1f),
